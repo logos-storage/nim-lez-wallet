@@ -59,8 +59,8 @@ proc waitForReceipt(
 
 proc transfer(
     client: SequencerClientRef
-): Future[TransactionReceipt] {.async: (raises: [CatchableError]).} =
-  ## Sends 100 tokens from the sender to a PDA, and waits for the result.
+): Future[string] {.async: (raises: [CatchableError]).} =
+  ## Sends 100 tokens from the sender to a PDA, and returns the transaction hash.
   ## The first transfer creates the PDA, like the first registration of a name.
   let
     zone = (await client.getZoneId()).tryGet()
@@ -91,11 +91,9 @@ proc transfer(
     transactionSize(message),
   )
 
-  let
-    signed = signTransaction(message, SenderSecret, zone)
-    hash = (await client.sendTransaction(signed)).tryGet()
+  let signed = signTransaction(message, SenderSecret, zone)
 
-  await client.waitForReceipt(hash)
+  (await client.sendTransaction(signed)).tryGet()
 
 suite "LEZ sequencer":
   setup:
@@ -117,9 +115,13 @@ suite "LEZ sequencer":
     # Each transaction is signed with a new key. We send 2 transfers to check that LEZ
     # accepts the second key too.
     let
-      first = await client.transfer()
-      second = await client.transfer()
+      firstHash = await client.transfer()
+      firstReceipt = await client.waitForReceipt(firstHash)
 
-    check:
-      first.success
-      second.success
+    check firstReceipt.success
+
+    let
+      secondHash = await client.transfer()
+      secondReceipt = await client.waitForReceipt(secondHash)
+
+    check secondReceipt.success
