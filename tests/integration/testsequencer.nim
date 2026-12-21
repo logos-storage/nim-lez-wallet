@@ -30,7 +30,7 @@ proc compose(action: string) =
   let command = "podman-compose -f " & quoteShell(ComposeFile) & " " & action
   doAssert execShellCmd(command) == 0, "command failed: " & command
 
-proc waitForSequencer(client: SequencerClient) {.async.} =
+proc waitForSequencer(client: SequencerClient) {.async: (raises: [CancelledError]).} =
   ## Waits until the sequencer answers.
   for _ in 1 .. 60:
     if (await client.getZoneId()).isOk:
@@ -42,7 +42,7 @@ proc waitForSequencer(client: SequencerClient) {.async.} =
 
 proc waitForReceipt(
     client: SequencerClient, hash: string
-): Future[TransactionReceipt] {.async.} =
+): Future[TransactionReceipt] {.async: (raises: [CatchableError]).} =
   ## Waits until the transaction is in a block, and returns its result.
   for _ in 1 .. 60:
     let receipt = (await client.getTransactionReceipt(hash)).tryGet()
@@ -56,7 +56,7 @@ proc waitForReceipt(
 
 proc transfer(
     client: SequencerClient, nonce: uint64
-): Future[TransactionReceipt] {.async.} =
+): Future[TransactionReceipt] {.async: (raises: [CatchableError]).} =
   ## Sends 100 tokens from the sender to the recipient, and waits for the result.
   let
     zone = (await client.getZoneId()).tryGet()
@@ -77,11 +77,12 @@ proc transfer(
     gasLimit: 10_000_000,
   )
 
-  # The max fee depends on the size of the signed transaction. So we sign it once to
-  # know its size, then we sign it again with the max fee.
-  let size = signTransaction(message, SenderSecret, zone).len.uint64
-  message.maxFee =
-    maxFee(feeState.baseFeeExecution, feeState.baseFeeStorage, message.gasLimit, size)
+  message.maxFee = maxFee(
+    feeState.baseFeeExecution,
+    feeState.baseFeeStorage,
+    message.gasLimit,
+    transactionSize(message),
+  )
 
   let
     signed = signTransaction(message, SenderSecret, zone)
@@ -103,8 +104,8 @@ suite "LEZ sequencer":
   asyncTest "the sequencer accepts 2 transfers in a row":
     await client.waitForSequencer()
 
-    # The second transfer is signed with a new key: the sequencer checks it with the
-    # hash that it received in the first transfer.
+    # Each transaction is signed with a new key. We send 2 transfers to check that LEZ
+    # accepts the second key too.
     let
       first = await client.transfer(nonce = 0)
       second = await client.transfer(nonce = 1)

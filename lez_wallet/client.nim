@@ -14,14 +14,16 @@ export chronos, results, transaction
 
 type
   SequencerClient* = ref object
-    ## Calls a LEZ sequencer: the node that receives the transactions and creates the
-    ## blocks.
     url: string
     session: HttpSessionRef
 
   FeeState* = object
-    ## The current prices, used to compute the max fee.
+    ## The 2 prices of LEZ, which can change at each block.
+
+    # The price of one unit of gas.
     baseFeeExecution*: uint64
+
+    # The price of one byte of the transaction.
     baseFeeStorage*: uint64
 
   TransactionReceipt* = object
@@ -86,7 +88,9 @@ proc getZoneId*(
     return err(error)
 
   try:
-    ok(hexToByteArrayStrict[32](zone.to(string)))
+    # LEZ sends the zone id as a hex text.
+    let hex = zone.to(string)
+    ok(ZoneId.fromHex(hex))
   except CatchableError as error:
     err(error)
 
@@ -111,7 +115,7 @@ proc sendTransaction*(
     self: SequencerClient, transaction: seq[byte]
 ): Future[Result[string, ref CatchableError]] {.async: (raises: [CancelledError]).} =
   ## Sends a signed transaction and returns its hash.
-  ## The transaction is not in a block yet: getTransactionReceipt gives its result.
+  ## Call `getTransactionReceipt` to get its result.
   let
     params = %*[base64.encode(transaction)]
     hash = (await self.call("sendTransaction", params)).valueOr:

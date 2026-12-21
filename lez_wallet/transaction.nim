@@ -1,7 +1,6 @@
 {.push raises: [].}
 
 import std/algorithm
-import std/options
 
 import pkg/nimcrypto/sha2
 import pkg/nimcrypto/sysrand
@@ -12,193 +11,237 @@ import pkg/stint
 
 import ./keys
 
-export keys, options, stint
+export keys, stint
 
 type
-  # Whether the signature of the transaction authorizes an actor.
   Authority* {.pure.} = enum
+    ## Define the authorisation type for the transaction signature.
     None = 0
     Signer = 1
 
-  # An account under one program. Each program keeps its own state in the account.
-  Actor* = object
+  Actor* = object ## An actor is an account for a specific program.
     accountId*: AccountId
     programAccountId*: AccountId
 
-  # The fee that the payer accepts for the transaction.
-  FeeDeclaration* = object
-    payer*: AccountId
-    gasLimit*: uint64
-    tip*: uint64
-    maxFee*: UInt128
-
-  # Proves that an account is the PDA of this program and seed.
-  PdaEvidence* = object
+  PdaEvidence* = object ## Proves that an account is the PDA of this program and seed.
     program*: AccountId
     seed*: PdaSeed
 
-  # The id of the zone (the chain) where the transaction runs.
+  # The id of the zone where the transaction runs.
   ZoneId* = array[32, byte]
 
-  # The content of a public transaction, without the signature.
+  # The content of a public transaction.
   Message* = object
     actors*: seq[(Actor, Authority)]
     to*: Actor
     messageData*: seq[byte]
-    nonces*: seq[(AccountId, uint64)]
-    fee*: Option[FeeDeclaration]
-    admissionEvidence*: seq[PdaEvidence]
+    signer*: AccountId
+    nonce*: uint64
+    pdaEvidence*: PdaEvidence
+
+    # The maximum quantity of gas that the transaction can use.
+    gasLimit*: uint64
+
+    # The maximum amount that the payer accepts to pay, for the gas and for the size
+    # of the transaction.
+    maxFee*: UInt128
 
 const
+  # The account doesn't sign the message itself, it signs a hash.
+  # This hash is computed in 2 steps, and each step has its own domain:
+  #  1. message hash = hash(MessagePrefix + message)
+  #  2. hash to sign = hash(KeyedMessagePrefix + zone id + message hash + next key hash)
   # lee/state_machine/src/public_transaction/message.rs PREFIX
   MessagePrefix = "/LEE/v0.3/Message/Public/\x00\x00\x00\x00\x00\x00\x00"
   # lee/state_machine/src/public_transaction/message.rs KEYED_PREFIX
   KeyedMessagePrefix = "/LEE/v0.4/KeyedMessage/Public/\x00\x00"
+
+  # The first byte of a transaction is its type: public or private.
   # lez/common/src/transaction.rs LeeTransaction::Public
   PublicTransactionTag = 0'u8
+
+  # The first byte of an evidence is its type: a key or a PDA.
   # lee/state_machine/src/transaction_message.rs PublicAccountEvidence::Pda
   PdaEvidenceTag = 1'u8
-  # The max fee covers the base fee after this number of full blocks.
+
+  # The fee of a transaction has 2 prices, and both can change at each block:
+  #  - the execution base fee: the price of one unit of gas.
+  #  - the storage base fee: the price of one byte of the transaction.
+  #
+  # LEZ refuses a transaction when its fee is higher than its max fee. The prices can
+  # rise while the transaction waits, so the max fee is computed with the highest
+  # prices possible after 5 blocks.
+  # Example: a price of 64 can rise to 114 after 5 blocks.
   # lez/wallet/src/config.rs default_fee_headroom_blocks
   FeeHeadroomBlocks = 5
-  # lez/programs/fee/core/src/market.rs BASE_FEE_EXEC_MAX
-  BaseFeeExecMax = high(uint64) div 10_000_000
-  # lez/programs/fee/core/src/market.rs BASE_FEE_STOR_MAX
-  BaseFeeStorMax = high(uint64) div 1_000_000
-
-func cmp(a, b: AccountId): int =
-  for i in 0 ..< a.len:
-    if a[i] != b[i]:
-      return cmp(a[i], b[i])
-
-  0
-
-func cmp(a, b: Actor): int =
-  let byAccount = cmp(a.accountId, b.accountId)
-  if byAccount != 0: byAccount else: cmp(a.programAccountId, b.programAccountId)
 
 func u32LE(length: int): seq[byte] =
+  ## Returns the number of elements of a list, on 4 bytes.
+  ## In borsh, the binary format of LEZ, a list starts with its number of elements.
+  ## Example: the list of bytes [7, 9] becomes 02 00 00 00 07 09.
   @(length.uint32.toBytesLE)
 
-# Encodes the message in borsh, as LEZ does: a u32 length before each map, set and
-# vector, and the keys of the maps and sets in ascending order.
-# lee/state_machine/src/public_transaction/message.rs Message
 proc encode(message: Message): seq[byte] =
-  let
-    actors = message.actors.sorted(
-      proc(a, b: (Actor, Authority)): int =
-        cmp(a[0], b[0])
-    )
-    nonces = message.nonces.sorted(
-      proc(a, b: (AccountId, uint64)): int =
-        cmp(a[0], b[0])
-    )
+  ## Encodes the message in borsh.
+  ## The fields are written one after the other, without their names.
+  ## The accounts are sorted, so the same message always gives the same bytes.
+  let actors =
+    message.actors.sortedByIt(it[0].accountId.toHex & it[0].programAccountId.toHex)
 
-  # public_context: the actors, the authorized accounts (the accounts of the nonces),
-  # no promotions and no private signers
+  # Get the number of actors
   var bytes = u32LE(actors.len)
 
+  # Write each actor with the authority type
   for (actor, authority) in actors:
     bytes.add(actor.accountId)
     bytes.add(actor.programAccountId)
     bytes.add(ord(authority).byte)
 
-  bytes.add(u32LE(nonces.len))
+  # The list of the accounts that sign the transaction.
+  # This lib supports only one account.
+  bytes.add(u32LE(1))
+  bytes.add(message.signer)
 
-  for (accountId, _) in nonces:
-    bytes.add(accountId)
-
+  # Add two empty lists used only for private transactions, NOT SUPPORTED currently
+  # by this lib.
   bytes.add(u32LE(0))
   bytes.add(u32LE(0))
-  # execution: the root call
+
+  # Add the program to run and the account it runs on.
+  # Example: for a transfer, the token program and the account of the sender.
   bytes.add(message.to.accountId)
   bytes.add(message.to.programAccountId)
+
+  # Add the message data
   bytes.add(u32LE(message.messageData.len))
   bytes.add(message.messageData)
-  # nonces: each one a u128
-  bytes.add(u32LE(nonces.len))
 
-  for (accountId, nonce) in nonces:
-    bytes.add(accountId)
-    bytes.add(nonce.u128.toBytesLE)
+  # The list of the nonces: the account that signs, with its nonce on 16 bytes.
+  # Since we support one account signature, we have only one nonce.
+  bytes.add(u32LE(1))
+  bytes.add(message.signer)
+  bytes.add(message.nonce.u128.toBytesLE)
 
-  if message.fee.isSome:
-    let fee = message.fee.get()
-    bytes.add(1'u8)
-    bytes.add(fee.payer)
-    bytes.add(fee.gasLimit.toBytesLE)
-    bytes.add(fee.tip.toBytesLE)
-    bytes.add(fee.maxFee.toBytesLE)
-  else:
-    bytes.add(0'u8)
+  # The fee is optional: the first byte is 1 when there is a fee, 0 when there is none.
+  bytes.add(1'u8)
 
-  bytes.add(u32LE(message.admissionEvidence.len))
+  bytes.add(message.signer)
+  bytes.add(message.gasLimit.toBytesLE)
 
-  for evidence in message.admissionEvidence:
-    bytes.add(PdaEvidenceTag)
-    bytes.add(evidence.program)
-    bytes.add(evidence.seed)
+  # We don't support tip.
+  bytes.add(0'u64.toBytesLE)
+
+  bytes.add(message.maxFee.toBytesLE)
+
+  # LEZ expects a list of PDA evidences.
+  # This lib supports only one.
+  # Example: the first registration of a name creates a new PDA.
+  bytes.add(u32LE(1))
+
+  bytes.add(PdaEvidenceTag)
+  bytes.add(message.pdaEvidence.program)
+  bytes.add(message.pdaEvidence.seed)
 
   bytes
 
-# Returns the 32 bytes that the signer signs.
-# lee/state_machine/src/transaction_message.rs message_with_keys and hash_with_keys
-func messageWithKeys(
+func hashToSign(
     messageBytes: seq[byte], zone: ZoneId, nextKeyState: SigningKeyState
 ): array[32, byte] =
+  ## Returns the hash that the account signs.
+  ## Each transaction hash is signed and contains the hash of the next public key.
+  ## For example, transaction 5 contains the hash of the public key of transaction 6.
+  ##
+  ## If an attacker tries to sign transaction 6 with their own key, LEZ refuses the
+  ## transaction, because it can check the public key with the hash from transaction 5.
+
+  # lee/state_machine/src/transaction_message.rs message_with_keys and hash_with_keys
   let messageHash = sha256.digest(MessagePrefix.toBytes & messageBytes).data
   sha256.digest(KeyedMessagePrefix.toBytes & @zone & @messageHash & @nextKeyState).data
 
 proc signTransaction*(
-    message: Message, secret: PublicAccountSecret, nonce: uint64, zone: ZoneId
+    message: Message, secret: PublicAccountSecret, zone: ZoneId
 ): seq[byte] =
-  ## Returns the transaction signed with the key of the given nonce, ready to send to
-  ## LEZ.
+  ## Returns the signed transaction.
 
   let
     messageBytes = encode(message)
-    key = signingKey(secret, nonce)
-    nextKeyState = keyState(secret, nonce + 1)
+    signingKey = signingKey(secret, message.nonce)
+    nextKeyState = keyState(secret, message.nonce + 1)
 
   var auxRand: array[32, byte]
 
   if randomBytes(auxRand) != auxRand.len:
     raiseAssert "the OS gives no random bytes to sign"
 
-  let signature = key.signSchnorr(
-    messageWithKeys(messageBytes, zone, nextKeyState), Opt.some(auxRand)
+  let signature = signingKey.signSchnorr(
+    hashToSign(messageBytes, zone, nextKeyState), Opt.some(auxRand)
   )
+
   # lee/state_machine/src/signature/signing_keys.rs Signer::auth_data
-  # Before the first transaction, LEZ doesn't know the key state of the account, so
-  # at nonce 0 the auth data starts with the key state of nonce 0.
+  # LEZ knows the hash of the public key from the previous transaction, except for
+  # the first transaction: it doesn't have a previous one, so we add the hash of its public key.
   var authData: seq[byte]
 
-  if nonce == 0:
+  if message.nonce == 0:
     authData.add(keyState(secret, 0))
 
   authData.add(signature.toRaw)
-  authData.add(key.toPublicKey().toXOnly().toRaw)
+  authData.add(signingKey.toPublicKey().toXOnly().toRaw)
 
-  # A PublicTransaction is the message, then a witness set of one entry.
-  @[PublicTransactionTag] & messageBytes & u32LE(1) & u32LE(authData.len) & authData &
-    @nextKeyState
+  # Start with the type of the transaction
+  var bytes = @[PublicTransactionTag]
 
-# Returns the base fee after FeeHeadroomBlocks full blocks. After each full block, the
-# base fee rises by 1/8, at least by 1, up to its maximum.
-# lez/wallet/src/lib.rs base_fee_ceilings
-# lez/programs/fee/core/src/market.rs next_base_fee
-func baseFeeCeiling(baseFee, maxBaseFee: uint64): UInt128 =
+  # Add the message
+  bytes.add(messageBytes)
+
+  # The list of the signatures.
+  # This lib supports only one.
+  bytes.add(u32LE(1))
+
+  # Add the signature and the public key
+  bytes.add(u32LE(authData.len))
+  bytes.add(authData)
+
+  # Add the hash of the next public key
+  bytes.add(nextKeyState)
+
+  bytes
+
+func baseFeeCeiling(baseFee: uint64): UInt128 =
+  ## Returns the highest base fee possible after FeeHeadroomBlocks blocks.
+  ## At each block, the base fee can rise by 1/8, at least by 1.
+
+  # lez/wallet/src/lib.rs base_fee_ceilings
+  # lez/programs/fee/core/src/market.rs next_base_fee
   var fee = baseFee.u128
 
   for _ in 1 .. FeeHeadroomBlocks:
-    fee = min(maxBaseFee.u128, fee + max(1.u128, fee div 8.u128))
+    fee = fee + max(1.u128, fee div 8.u128)
 
   fee
 
-proc maxFee*(baseFeeExec, baseFeeStor, gasLimit, wireBytes: uint64): UInt128 =
+proc maxFee*(baseFeeExecution, baseFeeStorage, gasLimit, wireBytes: uint64): UInt128 =
   ## Returns the highest fee that the payer accepts for the transaction. wireBytes is
   ## the size of the signed transaction.
 
   # lez/programs/fee/core/src/assess.rs fee_for, with no tip
-  gasLimit.u128 * baseFeeCeiling(baseFeeExec, BaseFeeExecMax) +
-    wireBytes.u128 * baseFeeCeiling(baseFeeStor, BaseFeeStorMax)
+  gasLimit.u128 * baseFeeCeiling(baseFeeExecution) +
+    wireBytes.u128 * baseFeeCeiling(baseFeeStorage)
+
+proc transactionSize*(message: Message): uint64 =
+  ## Returns the size of the signed transaction, without signing it.
+  ## LEZ has a price per byte, so we need the size to compute the max fee.
+
+  # lez/wallet/src/lib.rs signed_wire_bytes
+  # signTransaction adds these bytes to the message:
+  #  - the type of the transaction (1)
+  #  - the number of signatures (4) and the size of the next part (4)
+  #  - the signature (64) and the public key (32)
+  #  - the hash of the next public key, with its key type (33)
+  var size = encode(message).len + 1 + 4 + 4 + 64 + 32 + 33
+
+  # The first transaction also contains the hash of its own public key.
+  if message.nonce == 0:
+    size += 33
+
+  size.uint64

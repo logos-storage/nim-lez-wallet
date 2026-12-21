@@ -34,7 +34,8 @@ const
   # Example: PDA account id = hash(domain + program id + seed)
   #
   # lee/state_machine/src/signature/signing_keys.rs DS_KEY_SEED
-  DsKeySeed = "/LEE/v0.3/KeySeed/\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00"
+  DsKeySeed =
+    "/LEE/v0.3/KeySeed/\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00"
   # lee/state_machine/src/signature/schnorr.rs DS_KEYGEN
   DsKeygen = "/LEE/v0.3/KeyGen/Schnorr/\x00\x00\x00\x00\x00\x00\x00"
   # lee/state_machine/src/signature/schnorr.rs DS_KEY
@@ -44,7 +45,8 @@ const
   # lee/state_machine/core/src/account.rs PREFIX_SCHNORR
   SchnorrAccountIdPrefix = "/LEE/v0.3/AccountId/Public/Schn/"
   # lee/state_machine/core/src/program/mod.rs AccountId::for_public_pda
-  ProgramDerivedAccountIdPrefix = "/LEE/v0.2/AccountId/PDA/\x00\x00\x00\x00\x00\x00\x00\x00"
+  ProgramDerivedAccountIdPrefix =
+    "/LEE/v0.2/AccountId/PDA/\x00\x00\x00\x00\x00\x00\x00\x00"
 
 proc signingKey*(secret: PublicAccountSecret, nonce: uint64): SkSecretKey =
   ## Returns the key that signs the transaction with the given nonce.
@@ -84,7 +86,8 @@ proc publicAccountId*(secret: PublicAccountSecret): AccountId =
 
   let
     initialKeyState = keyState(secret, 0)
-    keyHash = sha256.digest(SchnorrAccountIdPrefix.toBytes & initialKeyState[1 .. 32]).data
+    keyHash =
+      sha256.digest(SchnorrAccountIdPrefix.toBytes & initialKeyState[1 .. 32]).data
 
   sha256.digest(PublicAccountIdPrefix.toBytes & @keyHash).data
 

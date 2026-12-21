@@ -1,6 +1,7 @@
-# A LEZ sequencer that runs alone, without the Bedrock node. Run via testsequencer.nim.
-# sequencer_config.json comes from lez/sequencer/service/networks/local.json, with the
-# public keys of the 2 accounts used in the test.
+# Starts a real LEZ sequencer.
+#
+# A sequencer normally needs a Bedrock node to publish its blocks but this image works
+# without it.
 name: lez-sequencer
 
 services:
@@ -11,11 +12,16 @@ services:
     ports:
       - "127.0.0.1:13040:3040"
     volumes:
+      # Take the config that LEZ uses to run a sequencer locally and give tokens
+      # to the 2 accounts of our test.
+      # lez/sequencer/service/networks/local.json
       - ./sequencer_config.json:/sequencer_config.json:ro,z
-    # setup creates the keys of the sequencer, then start runs it.
-    # The funding key pays the Bedrock node, so it is not used here, but setup needs one.
-    # LEZ Justfile BEDROCK_FUNDING_PUBLIC_KEY
     command:
+      # Run setup to produce the sequencer keys.
+      #
+      # Normally, the sequencer publishes its blocks on Bedrock and has to pay for it.
+      # There is no Bedrock in this test but we still need to provide a public key because
+      # it is required, even if it is not used.
       - sh
       - -c
       - >-

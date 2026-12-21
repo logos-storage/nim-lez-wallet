@@ -15,3 +15,6 @@ requires "unittest2 >= 0.2.5 & < 0.3.0"
 
 task testIntegration, "Run the tests with a local LEZ sequencer (needs podman-compose)":
   exec "nimble c -r tests/integration/testsequencer.nim"
+
+task format, "Format the code with nph":
+  exec "nph lez_wallet tests lez_wallet.nimble"
