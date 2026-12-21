@@ -1,0 +1,140 @@
+{.push raises: [].}
+
+import std/base64
+import std/json
+
+import pkg/chronos
+import pkg/chronos/apps/http/httpclient
+import pkg/results
+import pkg/stew/byteutils
+
+import ./transaction
+
+export chronos, results, transaction
+
+type
+  SequencerClient* = ref object
+    ## Calls a LEZ sequencer: the node that receives the transactions and creates the
+    ## blocks.
+    url: string
+    session: HttpSessionRef
+
+  FeeState* = object
+    ## The current prices, used to compute the max fee.
+    baseFeeExecution*: uint64
+    baseFeeStorage*: uint64
+
+  TransactionReceipt* = object
+    ## The result of a transaction that is in a block.
+    ## When success is false, the transaction did nothing, but its fee is still paid.
+    success*: bool
+
+proc new*(_: type SequencerClient, url: string): SequencerClient =
+  SequencerClient(url: url, session: HttpSessionRef.new())
+
+proc close*(self: SequencerClient): Future[void] {.async: (raises: []).} =
+  await self.session.closeWait()
+
+proc call(
+    self: SequencerClient, rpcMethod: string, params: JsonNode
+): Future[Result[JsonNode, ref CatchableError]] {.async: (raises: [CancelledError]).} =
+  ## Calls a method of the sequencer with JSON-RPC, and returns its result.
+  let
+    body = $(%*{"jsonrpc": "2.0", "id": 1, "method": rpcMethod, "params": params})
+    request = HttpClientRequestRef.post(
+      self.session,
+      self.url,
+      headers = @[("Content-Type", "application/json")],
+      body = body,
+    ).valueOr:
+      return err(newException(CatchableError, "Invalid sequencer URL: " & error))
+
+  var response: HttpResponseTuple
+
+  try:
+    response = await request.fetch()
+  except HttpError as error:
+    return err(error)
+  finally:
+    await request.closeWait()
+
+  let text = string.fromBytes(response.data)
+
+  if response.status != 200:
+    return err(
+      newException(
+        CatchableError, "The sequencer answered HTTP " & $response.status & ": " & text
+      )
+    )
+
+  try:
+    let rpcResult = parseJson(text){"result"}
+
+    # When the call fails, the sequencer sends an error in place of the result.
+    if rpcResult.isNil:
+      return err(newException(CatchableError, rpcMethod & " failed: " & text))
+
+    ok(rpcResult)
+  except CatchableError as error:
+    err(error)
+
+proc getZoneId*(
+    self: SequencerClient
+): Future[Result[ZoneId, ref CatchableError]] {.async: (raises: [CancelledError]).} =
+  ## Returns the id of the zone, used to sign the transactions.
+  let zone = (await self.call("getZoneId", newJArray())).valueOr:
+    return err(error)
+
+  try:
+    ok(hexToByteArrayStrict[32](zone.to(string)))
+  except CatchableError as error:
+    err(error)
+
+proc getFeeState*(
+    self: SequencerClient
+): Future[Result[FeeState, ref CatchableError]] {.async: (raises: [CancelledError]).} =
+  ## Returns the current prices.
+  let feeState = (await self.call("getFeeState", newJArray())).valueOr:
+    return err(error)
+
+  try:
+    ok(
+      FeeState(
+        baseFeeExecution: feeState{"base_fee_exec"}.to(uint64),
+        baseFeeStorage: feeState{"base_fee_stor"}.to(uint64),
+      )
+    )
+  except CatchableError as error:
+    err(error)
+
+proc sendTransaction*(
+    self: SequencerClient, transaction: seq[byte]
+): Future[Result[string, ref CatchableError]] {.async: (raises: [CancelledError]).} =
+  ## Sends a signed transaction and returns its hash.
+  ## The transaction is not in a block yet: getTransactionReceipt gives its result.
+  let
+    params = %*[base64.encode(transaction)]
+    hash = (await self.call("sendTransaction", params)).valueOr:
+      return err(error)
+
+  try:
+    ok(hash.to(string))
+  except CatchableError as error:
+    err(error)
+
+proc getTransactionReceipt*(
+    self: SequencerClient, hash: string
+): Future[Result[Opt[TransactionReceipt], ref CatchableError]] {.
+    async: (raises: [CancelledError])
+.} =
+  ## Returns the result of the transaction, or none when it is not in a block yet.
+  let receipt = (await self.call("getTransactionReceipt", %*[hash])).valueOr:
+    return err(error)
+
+  if receipt.kind == JNull:
+    return ok(Opt.none(TransactionReceipt))
+
+  try:
+    ok(Opt.some(TransactionReceipt(success: receipt{"success"}.to(bool))))
+  except CatchableError as error:
+    err(error)

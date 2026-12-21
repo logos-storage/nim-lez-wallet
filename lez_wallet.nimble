@@ -12,3 +12,6 @@ requires "results >= 0.5.0 & < 0.6.0"
 requires "stew >= 0.4.2 & < 0.6.0"
 requires "stint >= 0.8.2 & < 0.9.0"
 requires "unittest2 >= 0.2.5 & < 0.3.0"
+
+task testIntegration, "Run the tests with a local LEZ sequencer (needs podman-compose)":
+  exec "nimble c -r tests/integration/testsequencer.nim"

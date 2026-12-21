@@ -1,6 +1,9 @@
 tests/*
 !tests/*.nim
 !tests/config.nims
+!tests/integration/
+tests/integration/testsequencer
+tests/integration/logs/
 nimble.develop
 nimble.paths
 nimbledeps/

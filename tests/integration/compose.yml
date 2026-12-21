@@ -1,0 +1,26 @@
+# A LEZ sequencer that runs alone, without the Bedrock node. Run via testsequencer.nim.
+# sequencer_config.json comes from lez/sequencer/service/networks/local.json, with the
+# public keys of the 2 accounts used in the test.
+name: lez-sequencer
+
+services:
+  sequencer:
+    image: harbor.status.im/logos-blockchain/logos-execution-zone/sequencer_service-standalone:v0.4.1
+    environment:
+      LOG_FORMAT: text
+    ports:
+      - "127.0.0.1:13040:3040"
+    volumes:
+      - ./sequencer_config.json:/sequencer_config.json:ro,z
+    # setup creates the keys of the sequencer, then start runs it.
+    # The funding key pays the Bedrock node, so it is not used here, but setup needs one.
+    # LEZ Justfile BEDROCK_FUNDING_PUBLIC_KEY
+    command:
+      - sh
+      - -c
+      - >-
+        sequencer_service setup /var/lib/sequencer_service
+        --config /sequencer_config.json
+        --funding-public-key 2e03b2eff5a45478e7e79668d2a146cf2c5c7925bce927f2b1c67f2ab4fc0d26
+        --create-channel
+        && exec sequencer_service start
