@@ -55,7 +55,7 @@ proc waitForReceipt(
   raiseAssert "the transaction is not in a block after 60 seconds"
 
 proc transfer(
-    client: SequencerClient, nonce: uint64
+    client: SequencerClient
 ): Future[TransactionReceipt] {.async: (raises: [CatchableError]).} =
   ## Sends 100 tokens from the sender to the recipient, and waits for the result.
   let
@@ -66,6 +66,7 @@ proc transfer(
       accountId: publicAccountId(SenderSecret), programAccountId: NativeTokenProgramId
     )
     recipient = Actor(accountId: recipientId, programAccountId: NativeTokenProgramId)
+    nonce = (await client.getAccountNonce(sender.accountId)).tryGet()
 
   var message = Message(
     actors: @[(sender, Authority.Signer), (recipient, Authority.None)],
@@ -107,8 +108,8 @@ suite "LEZ sequencer":
     # Each transaction is signed with a new key. We send 2 transfers to check that LEZ
     # accepts the second key too.
     let
-      first = await client.transfer(nonce = 0)
-      second = await client.transfer(nonce = 1)
+      first = await client.transfer()
+      second = await client.transfer()
 
     check:
       first.success

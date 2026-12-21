@@ -6,6 +6,7 @@ import std/json
 import pkg/chronos
 import pkg/chronos/apps/http/httpclient
 import pkg/results
+import pkg/stew/base58
 import pkg/stew/byteutils
 
 import ./transaction
@@ -108,6 +109,21 @@ proc getFeeState*(
         baseFeeStorage: feeState{"base_fee_stor"}.to(uint64),
       )
     )
+  except CatchableError as error:
+    err(error)
+
+proc getAccountNonce*(
+    self: SequencerClient, accountId: AccountId
+): Future[Result[uint64, ref CatchableError]] {.async: (raises: [CancelledError]).} =
+  ## Returns the nonce to use in the next transaction of the account.
+  let
+    # LEZ takes a list of accounts and returns a list of nonces.
+    params = %*[[Base58.encode(accountId)]]
+    nonces = (await self.call("getAccountsNonces", params)).valueOr:
+      return err(error)
+
+  try:
+    ok(nonces{0}.to(uint64))
   except CatchableError as error:
     err(error)
 
