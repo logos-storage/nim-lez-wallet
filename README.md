@@ -77,8 +77,6 @@ proc callProgram(
 
 The message contains the program to call with the data and the gas. See [testsequencer.nim](tests/integration/testsequencer.nim) for a full message that transfers tokens.
 
-After the transaction is submitted, call `getTransactionReceipt` to get the result.
-
 ## Limits
 
 - It supports public transactions only.
