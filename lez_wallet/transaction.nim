@@ -32,6 +32,8 @@ type
 
   # The content of a public transaction.
   Message* = object
+    # The actors that the transaction uses, each one only once.
+    # The actor of `to` must be in this list too. If not, LEZ drops the transaction.
     actors*: seq[(Actor, Authority)]
     to*: Actor
     messageData*: seq[byte]
@@ -40,6 +42,7 @@ type
     pdaEvidence*: PdaEvidence
 
     # The maximum quantity of gas that the transaction can use.
+    # If the transaction fails, LEZ can charge all of it, even the gas not used.
     gasLimit*: uint64
 
     # The maximum amount that the payer accepts to pay, for the gas and for the size
@@ -84,7 +87,7 @@ func u32LE(length: int): seq[byte] =
 proc encode(message: Message): seq[byte] =
   ## Encodes the message in borsh.
   ## The fields are written one after the other, without their names.
-  ## The accounts are sorted, so the same message always gives the same bytes.
+  ## The accounts are sorted, because LEZ refuses a list that is not sorted.
   let actors =
     message.actors.sortedByIt(it[0].accountId.toHex & it[0].programAccountId.toHex)
 
@@ -133,8 +136,8 @@ proc encode(message: Message): seq[byte] =
 
   bytes.add(message.maxFee.toBytesLE)
 
-  # LEZ expects a list of PDA evidences.
-  # This lib supports only one.
+  # LEZ expects a list of evidences, and each one is a key or a PDA.
+  # This lib supports only one PDA.
   # Example: the first registration of a name creates a new PDA.
   bytes.add(u32LE(1))
 

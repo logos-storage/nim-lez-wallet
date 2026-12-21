@@ -1,3 +1,4 @@
+import std/algorithm
 import std/os
 
 import pkg/chronos/unittest2/asynctests
@@ -9,22 +10,22 @@ const
   LogFile = currentSourcePath.parentDir / "logs" / "sequencer.log"
   SequencerUrl = "http://127.0.0.1:13040"
 
-  # The secrets of the 2 accounts that have tokens in sequencer_config.json.
+  # The secret of the account that has tokens in sequencer_config.json.
   # lez/testnet_initial_state/src/lib.rs PRIVATE_KEY_PUB_ACC_A
   SenderSecret: PublicAccountSecret = [
     16'u8, 162, 106, 154, 236, 125, 52, 184, 35, 100, 238, 174, 69, 197, 41, 77, 187,
     10, 118, 75, 0, 11, 148, 238, 185, 181, 133, 17, 220, 72, 124, 77,
-  ]
-  # lez/testnet_initial_state/src/lib.rs PRIVATE_KEY_PUB_ACC_B
-  RecipientSecret: PublicAccountSecret = [
-    113'u8, 121, 64, 177, 204, 85, 229, 214, 178, 6, 109, 191, 29, 154, 63, 38, 242, 18,
-    244, 219, 8, 208, 35, 136, 23, 127, 207, 237, 216, 169, 190, 27,
   ]
 
   # lee/state_machine/core/src/native_token.rs NATIVE_TOKEN_PROGRAM_ID
   NativeTokenProgramId = default(AccountId)
   # lee/state_machine/core/src/native_token.rs Message::Transfer
   TransferTag = 0'u8
+
+func filled(value: byte): array[32, byte] =
+  var bytes: array[32, byte]
+  bytes.fill(value)
+  bytes
 
 proc compose(action: string) =
   let command = "podman-compose -f " & quoteShell(ComposeFile) & " " & action
@@ -57,11 +58,13 @@ proc waitForReceipt(
 proc transfer(
     client: SequencerClient
 ): Future[TransactionReceipt] {.async: (raises: [CatchableError]).} =
-  ## Sends 100 tokens from the sender to the recipient, and waits for the result.
+  ## Sends 100 tokens from the sender to a PDA, and waits for the result.
+  ## The first transfer creates the PDA, like the first registration of a name.
   let
     zone = (await client.getZoneId()).tryGet()
     feeState = (await client.getFeeState()).tryGet()
-    recipientId = publicAccountId(RecipientSecret)
+    pdaEvidence = PdaEvidence(program: filled(2), seed: filled(1))
+    recipientId = publicPdaId(pdaEvidence.program, pdaEvidence.seed)
     sender = Actor(
       accountId: publicAccountId(SenderSecret), programAccountId: NativeTokenProgramId
     )
@@ -76,6 +79,7 @@ proc transfer(
     nonce: nonce,
     # lez/wallet/src/lib.rs DEFAULT_GAS_LIMIT
     gasLimit: 10_000_000,
+    pdaEvidence: pdaEvidence,
   )
 
   message.maxFee = maxFee(
@@ -94,6 +98,9 @@ proc transfer(
 suite "LEZ sequencer":
   setup:
     let client = SequencerClient.new(SequencerUrl)
+
+    # An interrupted test leaves its sequencer running, so we remove it first.
+    compose("down -v")
     compose("up -d")
 
   teardown:
@@ -102,7 +109,7 @@ suite "LEZ sequencer":
     compose("logs > " & quoteShell(LogFile) & " 2>&1")
     compose("down -v")
 
-  asyncTest "the sequencer accepts 2 transfers in a row":
+  asyncTest "the sequencer accepts 2 transfers to a new PDA":
     await client.waitForSequencer()
 
     # Each transaction is signed with a new key. We send 2 transfers to check that LEZ

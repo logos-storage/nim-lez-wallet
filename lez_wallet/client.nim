@@ -13,6 +13,9 @@ import ./transaction
 
 export chronos, results, transaction
 
+# The maximum time of one call to the sequencer, the same as in the LEZ wallet.
+const CallTimeout = 60.seconds
+
 type
   SequencerClient* = ref object
     url: string
@@ -29,7 +32,8 @@ type
 
   TransactionReceipt* = object
     ## The result of a transaction that is in a block.
-    ## When success is false, the transaction did nothing, but its fee is still paid.
+    ## When success is false, the transaction did nothing, but its fee is still paid and
+    ## its nonce is used.
     success*: bool
 
 proc new*(_: type SequencerClient, url: string): SequencerClient =
@@ -55,7 +59,9 @@ proc call(
   var response: HttpResponseTuple
 
   try:
-    response = await request.fetch()
+    response = await request.fetch().wait(CallTimeout)
+  except AsyncTimeoutError:
+    return err(newException(CatchableError, "The sequencer took too long to answer"))
   except HttpError as error:
     return err(error)
   finally:
@@ -147,7 +153,9 @@ proc getTransactionReceipt*(
 ): Future[Result[Opt[TransactionReceipt], ref CatchableError]] {.
     async: (raises: [CancelledError])
 .} =
-  ## Returns the result of the transaction, or none when it is not in a block yet.
+  ## Returns the result of the transaction, or none when it is not in a block.
+  ## LEZ can accept a transaction and drop it later without an error, so don't wait
+  ## forever for the result.
   let receipt = (await self.call("getTransactionReceipt", %*[hash])).valueOr:
     return err(error)
 
