@@ -33,63 +33,58 @@ const
   #
   # lee/state_machine/src/signature/signing_keys.rs DS_KEY_SEED
   DsKeySeed =
-    "/LEE/v0.3/KeySeed/\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00"
+    "/LEE/v0.3/KeySeed/\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00".toBytes
   # lee/state_machine/src/signature/schnorr.rs DS_KEYGEN
-  DsKeygen = "/LEE/v0.3/KeyGen/Schnorr/\x00\x00\x00\x00\x00\x00\x00"
+  DsKeygen = "/LEE/v0.3/KeyGen/Schnorr/\x00\x00\x00\x00\x00\x00\x00".toBytes
   # lee/state_machine/src/signature/schnorr.rs DS_KEY
-  DsKeyCommitment = "/LEE/v0.3/KeyCommitment/Schnorr/"
+  DsKeyCommitment = "/LEE/v0.3/KeyCommitment/Schnorr/".toBytes
   # lee/state_machine/core/src/account.rs AccountId::for_initial_key
-  PublicAccountIdPrefix = "/LEE/v0.3/AccountId/Public/\x00\x00\x00\x00\x00"
+  PublicAccountIdPrefix = "/LEE/v0.3/AccountId/Public/\x00\x00\x00\x00\x00".toBytes
   # lee/state_machine/core/src/account.rs PREFIX_SCHNORR
-  SchnorrAccountIdPrefix = "/LEE/v0.3/AccountId/Public/Schn/"
+  SchnorrAccountIdPrefix = "/LEE/v0.3/AccountId/Public/Schn/".toBytes
   # lee/state_machine/core/src/program/mod.rs AccountId::for_public_pda
   ProgramDerivedAccountIdPrefix =
-    "/LEE/v0.2/AccountId/PDA/\x00\x00\x00\x00\x00\x00\x00\x00"
+    "/LEE/v0.2/AccountId/PDA/\x00\x00\x00\x00\x00\x00\x00\x00".toBytes
 
-proc signingKey*(secret: PublicAccountSecret, nonce: uint64): SkSecretKey =
+func signingKey*(secret: PublicAccountSecret, nonce: uint64): SkSecretKey =
   ## Returns the key that signs the transaction with the given nonce.
 
   # lee/state_machine/src/signature/signing_keys.rs key_seed: the nonce is a u128.
   let seed = sha256.digest(
-    DsKeySeed.toBytes & @secret & @[SchnorrKeyType] & @(nonce.u128.toBytesLE)
+    DsKeySeed & @secret & @[SchnorrKeyType] & @(nonce.u128.toBytesLE)
   ).data
 
   # lee/state_machine/src/signature/schnorr.rs keygen
   # The first attempt should be the right one, but we loop and retry
   # in case the key is not valid.
   for counter in 0 .. 255:
-    let key = SkSecretKey.fromRaw(
-      sha256.digest(DsKeygen.toBytes & @seed & @[counter.byte]).data
-    )
+    let key =
+      SkSecretKey.fromRaw(sha256.digest(DsKeygen & @seed & @[counter.byte]).data)
 
     if key.isOk:
       return key.get()
 
   raiseAssert "one of the 256 candidates is a valid secp256k1 scalar"
 
-proc keyState*(secret: PublicAccountSecret, nonce: uint64): SigningKeyState =
+func keyState*(secret: PublicAccountSecret, nonce: uint64): SigningKeyState =
   ## Returns the signature algorithm and the hash of the public key that signs the
   ## transaction with the given nonce.
 
   let publicKey = signingKey(secret, nonce).toPublicKey().toXOnly()
-  var state: SigningKeyState
-  state[0] = SchnorrKeyType
-  state[1 .. 32] = sha256.digest(DsKeyCommitment.toBytes & @(publicKey.toRaw)).data
-  state
+  [SchnorrKeyType] & sha256.digest(DsKeyCommitment & @(publicKey.toRaw)).data
 
-proc publicAccountId*(secret: PublicAccountSecret): AccountId =
+func publicAccountId*(secret: PublicAccountSecret): AccountId =
   ## Returns the account id of the given secret.
   ## To generate the account id, we use the key of the first transaction
   ## to produce the same id for all the transactions.
 
   let
     initialKeyState = keyState(secret, 0)
-    keyHash =
-      sha256.digest(SchnorrAccountIdPrefix.toBytes & initialKeyState[1 .. 32]).data
+    keyHash = sha256.digest(SchnorrAccountIdPrefix & initialKeyState[1 .. 32]).data
 
-  sha256.digest(PublicAccountIdPrefix.toBytes & @keyHash).data
+  sha256.digest(PublicAccountIdPrefix & @keyHash).data
 
-proc publicPdaId*(programAccountId: AccountId, seed: PdaSeed): AccountId =
+func publicPdaId*(programAccountId: AccountId, seed: PdaSeed): AccountId =
   ## Returns the account id of the PDA of the given program and seed.
 
-  sha256.digest(ProgramDerivedAccountIdPrefix.toBytes & @programAccountId & @seed).data
+  sha256.digest(ProgramDerivedAccountIdPrefix & @programAccountId & @seed).data

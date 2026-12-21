@@ -55,9 +55,9 @@ const
   #  1. message hash = hash(MessagePrefix + message)
   #  2. hash to sign = hash(KeyedMessagePrefix + zone id + message hash + next key hash)
   # lee/state_machine/src/public_transaction/message.rs PREFIX
-  MessagePrefix = "/LEE/v0.3/Message/Public/\x00\x00\x00\x00\x00\x00\x00"
+  MessagePrefix = "/LEE/v0.3/Message/Public/\x00\x00\x00\x00\x00\x00\x00".toBytes
   # lee/state_machine/src/public_transaction/message.rs KEYED_PREFIX
-  KeyedMessagePrefix = "/LEE/v0.4/KeyedMessage/Public/\x00\x00"
+  KeyedMessagePrefix = "/LEE/v0.4/KeyedMessage/Public/\x00\x00".toBytes
 
   # The first byte of a transaction is its type: public or private.
   # lez/common/src/transaction.rs LeeTransaction::Public
@@ -78,13 +78,13 @@ const
   # lez/wallet/src/config.rs default_fee_headroom_blocks
   FeeHeadroomBlocks = 5
 
-func u32LE(length: int): seq[byte] =
+func u32LE(length: int): array[4, byte] =
   ## Returns the number of elements of a list, on 4 bytes.
   ## In borsh, the binary format of LEZ, a list starts with its number of elements.
   ## Example: the list of bytes [7, 9] becomes 02 00 00 00 07 09.
-  @(length.uint32.toBytesLE)
+  length.uint32.toBytesLE
 
-proc encode(message: Message): seq[byte] =
+func encode(message: Message): seq[byte] =
   ## Encodes the message in borsh.
   ## The fields are written one after the other, without their names.
   ## The accounts are sorted, because LEZ refuses a list that is not sorted.
@@ -92,7 +92,7 @@ proc encode(message: Message): seq[byte] =
     message.actors.sortedByIt(it[0].accountId.toHex & it[0].programAccountId.toHex)
 
   # Get the number of actors
-  var bytes = u32LE(actors.len)
+  var bytes = @(u32LE(actors.len))
 
   # Write each actor with the authority type
   for (actor, authority) in actors:
@@ -158,8 +158,8 @@ func hashToSign(
   ## transaction, because it can check the public key with the hash from transaction 5.
 
   # lee/state_machine/src/transaction_message.rs message_with_keys and hash_with_keys
-  let messageHash = sha256.digest(MessagePrefix.toBytes & messageBytes).data
-  sha256.digest(KeyedMessagePrefix.toBytes & @zone & @messageHash & @nextKeyState).data
+  let messageHash = sha256.digest(MessagePrefix & messageBytes).data
+  sha256.digest(KeyedMessagePrefix & @zone & @messageHash & @nextKeyState).data
 
 proc signTransaction*(
     message: Message, secret: PublicAccountSecret, zone: ZoneId
@@ -223,7 +223,7 @@ func baseFeeCeiling(baseFee: uint64): UInt128 =
 
   fee
 
-proc maxFee*(baseFeeExecution, baseFeeStorage, gasLimit, wireBytes: uint64): UInt128 =
+func maxFee*(baseFeeExecution, baseFeeStorage, gasLimit, wireBytes: uint64): UInt128 =
   ## Returns the highest fee that the payer accepts for the transaction. wireBytes is
   ## the size of the signed transaction.
 
@@ -231,7 +231,7 @@ proc maxFee*(baseFeeExecution, baseFeeStorage, gasLimit, wireBytes: uint64): UIn
   gasLimit.u128 * baseFeeCeiling(baseFeeExecution) +
     wireBytes.u128 * baseFeeCeiling(baseFeeStorage)
 
-proc transactionSize*(message: Message): uint64 =
+func transactionSize*(message: Message): uint64 =
   ## Returns the size of the signed transaction, without signing it.
   ## LEZ has a price per byte, so we need the size to compute the max fee.
 

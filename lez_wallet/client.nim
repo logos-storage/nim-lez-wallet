@@ -1,12 +1,12 @@
 {.push raises: [].}
 
-import std/base64
 import std/json
 
 import pkg/chronos
 import pkg/chronos/apps/http/httpclient
 import pkg/results
 import pkg/stew/base58
+import pkg/stew/base64
 import pkg/stew/byteutils
 
 import ./transaction
@@ -17,7 +17,7 @@ export chronos, results, transaction
 const CallTimeout = 60.seconds
 
 type
-  SequencerClient* = ref object
+  SequencerClientRef* = ref object
     url: string
     session: HttpSessionRef
 
@@ -36,14 +36,14 @@ type
     ## its nonce is used.
     success*: bool
 
-proc new*(_: type SequencerClient, url: string): SequencerClient =
-  SequencerClient(url: url, session: HttpSessionRef.new())
+proc new*(_: type SequencerClientRef, url: string): SequencerClientRef =
+  SequencerClientRef(url: url, session: HttpSessionRef.new())
 
-proc close*(self: SequencerClient): Future[void] {.async: (raises: []).} =
+proc close*(self: SequencerClientRef): Future[void] {.async: (raises: []).} =
   await self.session.closeWait()
 
 proc call(
-    self: SequencerClient, rpcMethod: string, params: JsonNode
+    self: SequencerClientRef, rpcMethod: string, params: JsonNode
 ): Future[Result[JsonNode, ref CatchableError]] {.async: (raises: [CancelledError]).} =
   ## Calls a method of the sequencer with JSON-RPC, and returns its result.
   let
@@ -56,16 +56,15 @@ proc call(
     ).valueOr:
       return err(newException(CatchableError, "Invalid sequencer URL: " & error))
 
-  var response: HttpResponseTuple
-
-  try:
-    response = await request.fetch().wait(CallTimeout)
-  except AsyncTimeoutError:
-    return err(newException(CatchableError, "The sequencer took too long to answer"))
-  except HttpError as error:
-    return err(error)
-  finally:
-    await request.closeWait()
+  let response =
+    try:
+      await request.fetch().wait(CallTimeout)
+    except AsyncTimeoutError:
+      return err(newException(CatchableError, "The sequencer took too long to answer"))
+    except HttpError as error:
+      return err(error)
+    finally:
+      await request.closeWait()
 
   let text = string.fromBytes(response.data)
 
@@ -88,7 +87,7 @@ proc call(
     err(error)
 
 proc getZoneId*(
-    self: SequencerClient
+    self: SequencerClientRef
 ): Future[Result[ZoneId, ref CatchableError]] {.async: (raises: [CancelledError]).} =
   ## Returns the id of the zone, used to sign the transactions.
   let zone = (await self.call("getZoneId", newJArray())).valueOr:
@@ -98,11 +97,11 @@ proc getZoneId*(
     # LEZ sends the zone id as a hex text.
     let hex = zone.to(string)
     ok(ZoneId.fromHex(hex))
-  except CatchableError as error:
+  except ValueError as error:
     err(error)
 
 proc getFeeState*(
-    self: SequencerClient
+    self: SequencerClientRef
 ): Future[Result[FeeState, ref CatchableError]] {.async: (raises: [CancelledError]).} =
   ## Returns the current prices.
   let feeState = (await self.call("getFeeState", newJArray())).valueOr:
@@ -115,11 +114,11 @@ proc getFeeState*(
         baseFeeStorage: feeState{"base_fee_stor"}.to(uint64),
       )
     )
-  except CatchableError as error:
+  except ValueError as error:
     err(error)
 
 proc getAccountNonce*(
-    self: SequencerClient, accountId: AccountId
+    self: SequencerClientRef, accountId: AccountId
 ): Future[Result[uint64, ref CatchableError]] {.async: (raises: [CancelledError]).} =
   ## Returns the nonce to use in the next transaction of the account.
   let
@@ -130,26 +129,26 @@ proc getAccountNonce*(
 
   try:
     ok(nonces{0}.to(uint64))
-  except CatchableError as error:
+  except ValueError as error:
     err(error)
 
 proc sendTransaction*(
-    self: SequencerClient, transaction: seq[byte]
+    self: SequencerClientRef, transaction: seq[byte]
 ): Future[Result[string, ref CatchableError]] {.async: (raises: [CancelledError]).} =
   ## Sends a signed transaction and returns its hash.
   ## Call `getTransactionReceipt` to get its result.
   let
-    params = %*[base64.encode(transaction)]
+    params = %*[Base64Pad.encode(transaction)]
     hash = (await self.call("sendTransaction", params)).valueOr:
       return err(error)
 
   try:
     ok(hash.to(string))
-  except CatchableError as error:
+  except ValueError as error:
     err(error)
 
 proc getTransactionReceipt*(
-    self: SequencerClient, hash: string
+    self: SequencerClientRef, hash: string
 ): Future[Result[Opt[TransactionReceipt], ref CatchableError]] {.
     async: (raises: [CancelledError])
 .} =
@@ -164,5 +163,5 @@ proc getTransactionReceipt*(
 
   try:
     ok(Opt.some(TransactionReceipt(success: receipt{"success"}.to(bool))))
-  except CatchableError as error:
+  except ValueError as error:
     err(error)

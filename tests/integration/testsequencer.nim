@@ -3,7 +3,7 @@ import std/os
 
 import pkg/chronos/unittest2/asynctests
 
-import lez_wallet/client
+import ../../lez_wallet/client
 
 const
   ComposeFile = currentSourcePath.parentDir / "compose.yml"
@@ -31,7 +31,9 @@ proc compose(action: string) =
   let command = "podman-compose -f " & quoteShell(ComposeFile) & " " & action
   doAssert execShellCmd(command) == 0, "command failed: " & command
 
-proc waitForSequencer(client: SequencerClient) {.async: (raises: [CancelledError]).} =
+proc waitForSequencer(
+    client: SequencerClientRef
+) {.async: (raises: [CancelledError]).} =
   ## Waits until the sequencer answers.
   for _ in 1 .. 60:
     if (await client.getZoneId()).isOk:
@@ -42,7 +44,7 @@ proc waitForSequencer(client: SequencerClient) {.async: (raises: [CancelledError
   raiseAssert "the sequencer doesn't answer after 60 seconds"
 
 proc waitForReceipt(
-    client: SequencerClient, hash: string
+    client: SequencerClientRef, hash: string
 ): Future[TransactionReceipt] {.async: (raises: [CatchableError]).} =
   ## Waits until the transaction is in a block, and returns its result.
   for _ in 1 .. 60:
@@ -56,7 +58,7 @@ proc waitForReceipt(
   raiseAssert "the transaction is not in a block after 60 seconds"
 
 proc transfer(
-    client: SequencerClient
+    client: SequencerClientRef
 ): Future[TransactionReceipt] {.async: (raises: [CatchableError]).} =
   ## Sends 100 tokens from the sender to a PDA, and waits for the result.
   ## The first transfer creates the PDA, like the first registration of a name.
@@ -97,7 +99,7 @@ proc transfer(
 
 suite "LEZ sequencer":
   setup:
-    let client = SequencerClient.new(SequencerUrl)
+    let client = SequencerClientRef.new(SequencerUrl)
 
     # An interrupted test leaves its sequencer running, so we remove it first.
     compose("down -v")
