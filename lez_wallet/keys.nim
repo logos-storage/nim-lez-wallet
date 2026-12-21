@@ -5,8 +5,6 @@ import pkg/secp256k1
 import pkg/stew/byteutils
 import pkg/stint
 
-export secp256k1
-
 type
   # The secret of a public account.
   # Each transaction contains a nonce, so the account secret is used to
