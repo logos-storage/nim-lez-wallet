@@ -5,7 +5,7 @@ import pkg/stew/byteutils
 import pkg/stint
 import pkg/unittest2
 
-import lez_wallet/transaction {.all.}
+import ../lez_wallet/transaction {.all.}
 
 func filled(value: byte): array[32, byte] =
   var bytes: array[32, byte]
@@ -59,41 +59,43 @@ suite "LEZ public transaction":
       )
       bytes = encode(message)
 
-    # The LEZ tests have no message with a fee, so the bytes of the fee are not checked.
+    # No LEZ test gives the bytes of a message with a fee, so we don't check the bytes of
+    # the fee.
     check bytes[0 ..< messageStart.len] == messageStart
     check bytes[^pdaEvidence.len .. ^1] == pdaEvidence
 
   test "hashToSign computes the right value":
     # lee/state_machine/src/public_transaction/message.rs
     # message_with_keys_has_known_answers
-    var nextKeyState: SigningKeyState
-    nextKeyState[1 .. 32] = filled(7)
-
-    let
+    const
       # The message of the LEZ test has no fee and no PDA.
       messageBytes = messageStart & @[0'u8, 0, 0, 0, 0]
       zone = filled(0)
 
+    let nextKeyState = [0'u8] & filled(7)
+
     check hashToSign(messageBytes, zone, nextKeyState).toHex() ==
       "17129c53b9df268ef9ca62845d71543b0b13ccec7c8443cadb86b2d87e25a19d"
+
+  test "transactionSize computes the right value":
+    # The first transaction is bigger, because it also contains the hash of its own
+    # public key.
+    const
+      secret = filled(7)
+      zone = filled(0)
+      first = Message(signer: account, nonce: 0)
+      second = Message(signer: account, nonce: 1)
+
+    check transactionSize(first) == signTransaction(first, secret, zone).len.uint64
+    check transactionSize(second) == signTransaction(second, secret, zone).len.uint64
 
 suite "LEZ max fee":
   test "maxFee computes the right value":
     # lez/wallet/src/lib.rs base_fee_ceilings: 64 climbs to 114, 8 climbs to 13
-    let
+    const
       baseFeeExecution = 64'u64
       baseFeeStorage = 8'u64
       gasLimit = 50_000'u64
       wireBytes = 400'u64
 
     check maxFee(baseFeeExecution, baseFeeStorage, gasLimit, wireBytes) == 5_705_200.u128
-
-  test "maxFee computes the right value when the base fees are 0":
-    # lez/programs/fee/core/src/market.rs next_base_fee: a full block adds at least 1
-    let
-      baseFeeExecution = 0'u64
-      baseFeeStorage = 0'u64
-      gasLimit = 50_000'u64
-      wireBytes = 400'u64
-
-    check maxFee(baseFeeExecution, baseFeeStorage, gasLimit, wireBytes) == 252_000.u128

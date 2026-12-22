@@ -2,10 +2,9 @@ import std/algorithm
 
 import pkg/secp256k1
 import pkg/stew/base58
-import pkg/stew/byteutils
 import pkg/unittest2
 
-import lez_wallet/keys
+import ../lez_wallet/keys
 
 # lez/testnet_initial_state/src/lib.rs PRIVATE_KEY_PUB_ACC_A
 const PrivateKeyPubAccA: PublicAccountSecret = [

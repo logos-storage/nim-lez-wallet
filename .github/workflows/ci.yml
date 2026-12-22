@@ -1,0 +1,44 @@
+name: CI
+
+on: push
+
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout sources
+        uses: actions/checkout@v6
+
+      - name: Install Nim
+        uses: jiro4989/setup-nim-action@v2
+        with:
+          nim-version: 2.2.14
+          repo-token: ${{ github.token }}
+
+      - name: Unit tests
+        run: nimble test
+
+      - name: Integration tests
+        run: |
+          pipx install podman-compose
+          nimble testIntegration
+
+      - name: Upload the sequencer logs
+        uses: actions/upload-artifact@v7
+        if: failure()
+        with:
+          name: sequencer-logs
+          path: tests/integration/logs/
+
+  format:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout sources
+        uses: actions/checkout@v6
+
+      - name: Check the format with nph
+        uses: arnetheduck/nph-action@v1
+        with:
+          version: 0.7.0
+          options: "lez_wallet tests lez_wallet.nimble"

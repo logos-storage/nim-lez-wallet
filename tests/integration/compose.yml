@@ -13,7 +13,7 @@ services:
       - "127.0.0.1:13040:3040"
     volumes:
       # Take the config that LEZ uses to run a sequencer locally and give tokens
-      # to the 2 accounts of our test.
+      # to the account of our test.
       # lez/sequencer/service/networks/local.json
       - ./sequencer_config.json:/sequencer_config.json:ro,z
     command:
