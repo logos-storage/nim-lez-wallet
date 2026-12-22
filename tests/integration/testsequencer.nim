@@ -59,12 +59,12 @@ proc waitForReceipt(
   raiseAssert "the transaction is not in a block after 60 seconds"
 
 proc transfer(
-    client: SequencerClientRef
+    client: SequencerClientRef,
+    pdaEvidence = PdaEvidence(program: filled(2), seed: filled(1)),
 ): Future[string] {.async: (raises: [CatchableError]).} =
   ## Sends 100 tokens from the sender to a PDA, and returns the transaction hash.
   ## The first transfer creates the PDA, like the first registration of a name.
   let
-    pdaEvidence = PdaEvidence(program: filled(2), seed: filled(1))
     recipientId = publicPdaId(pdaEvidence.program, pdaEvidence.seed)
     sender = Actor(
       accountId: publicAccountId(SenderSecret), programAccountId: NativeTokenProgramId
@@ -113,3 +113,20 @@ suite "LEZ sequencer":
       secondReceipt = await client.waitForReceipt(secondHash)
 
     check secondReceipt.success
+
+  asyncTest "the sequencer accepts a transfer to a new PDA":
+    await client.waitForSequencer()
+
+    # LEZ accepts a new PDA only with its evidence: the program and the seed.
+    # It checks that their hash is the account id of the PDA, but not that the program
+    # exists.
+    # So this test uses a dummy program id and seed.
+    var evidence: PdaEvidence
+    evidence.program[0] = 1
+    evidence.seed[0] = 2
+
+    let
+      hash = await client.transfer(evidence)
+      receipt = await client.waitForReceipt(hash)
+
+    check receipt.success
