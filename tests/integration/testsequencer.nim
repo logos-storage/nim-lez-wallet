@@ -2,8 +2,9 @@ import std/algorithm
 import std/os
 
 import pkg/chronos/unittest2/asynctests
+import pkg/stint
 
-import ../../lez_wallet/client
+import ../../lez_wallet/client {.all.}
 
 const
   ComposeFile = currentSourcePath.parentDir / "compose.yml"
@@ -63,37 +64,24 @@ proc transfer(
   ## Sends 100 tokens from the sender to a PDA, and returns the transaction hash.
   ## The first transfer creates the PDA, like the first registration of a name.
   let
-    zone = (await client.getZoneId()).tryGet()
-    feeState = (await client.getFeeState()).tryGet()
     pdaEvidence = PdaEvidence(program: filled(2), seed: filled(1))
     recipientId = publicPdaId(pdaEvidence.program, pdaEvidence.seed)
     sender = Actor(
       accountId: publicAccountId(SenderSecret), programAccountId: NativeTokenProgramId
     )
     recipient = Actor(accountId: recipientId, programAccountId: NativeTokenProgramId)
-    nonce = (await client.getAccountNonce(sender.accountId)).tryGet()
 
-  var message = Message(
-    actors: @[(sender, Authority.Signer), (recipient, Authority.None)],
-    to: sender,
-    messageData: @[TransferTag] & @recipientId & @(100.u128.toBytesLE),
-    signer: sender.accountId,
-    nonce: nonce,
-    # lez/wallet/src/lib.rs DEFAULT_GAS_LIMIT
-    gasLimit: 10_000_000,
-    pdaEvidence: pdaEvidence,
-  )
+    sent = await client.sendPublicTransaction(
+      secret = SenderSecret,
+      actors = @[(sender, Authority.Signer), (recipient, Authority.None)],
+      to = sender,
+      messageData = @[TransferTag] & @recipientId & @(100.u128.toBytesLE),
+      # lez/wallet/src/lib.rs DEFAULT_GAS_LIMIT
+      gasLimit = 10_000_000,
+      pdaEvidence = pdaEvidence,
+    )
 
-  message.maxFee = maxFee(
-    feeState.baseFeeExecution,
-    feeState.baseFeeStorage,
-    message.gasLimit,
-    transactionSize(message),
-  )
-
-  let signed = signTransaction(message, SenderSecret, zone)
-
-  (await client.sendTransaction(signed)).tryGet()
+  sent.tryGet()
 
 suite "LEZ sequencer":
   setup:

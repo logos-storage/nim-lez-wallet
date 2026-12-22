@@ -34,37 +34,21 @@ proc callProgram(
     # An account of the program. The transaction creates it if it doesn't exist.
     pdaActor = Actor(accountId: publicPdaId(program, seed), programAccountId: program)
 
-    zone = (await client.getZoneId()).tryGet()
-    feeState = (await client.getFeeState()).tryGet()
-    nonce = (await client.getAccountNonce(signer)).tryGet()
-
-  var message = Message(
-    # All the actors that the transaction uses, each one only once.
-    actors: @[(signerActor, Authority.Signer), (pdaActor, Authority.None)],
-    # The actor to call.
-    to: signerActor,
-    # The parameters of the call. Each program defines its own format.
-    # Example: to send tokens, the recipient and the amount.
-    messageData: data,
-    signer: signer,
-    nonce: nonce,
-    # The maximum quantity of gas that the transaction can use.
-    gasLimit: 10_000_000,
-    # Only needed when the transaction creates the PDA.
-    pdaEvidence: PdaEvidence(program: program, seed: seed),
-  )
-
-  # The max fee depends on the size of the transaction, so the message must be complete.
-  message.maxFee = maxFee(
-    feeState.baseFeeExecution,
-    feeState.baseFeeStorage,
-    message.gasLimit,
-    transactionSize(message),
-  )
-
-  let
-    signed = signTransaction(message, secret, zone)
-    hash = (await client.sendTransaction(signed)).tryGet()
+    sent = await client.sendPublicTransaction(
+      secret = secret,
+      # All the actors that the transaction uses, each one only once.
+      actors = @[(signerActor, Authority.Signer), (pdaActor, Authority.None)],
+      # The actor to call.
+      to = signerActor,
+      # The parameters of the call. Each program defines its own format.
+      # Example: to send tokens, the recipient and the amount.
+      messageData = data,
+      # The maximum quantity of gas that the transaction can use.
+      gasLimit = 10_000_000,
+      # Only used when the transaction creates the PDA.
+      pdaEvidence = PdaEvidence(program: program, seed: seed),
+    )
+    hash = sent.tryGet()
 
     # None while the transaction is not in a block: call it again later.
     receipt = (await client.getTransactionReceipt(hash)).tryGet()
@@ -75,7 +59,7 @@ proc callProgram(
   await client.close()
 ```
 
-The message contains the program to call with the data and the gas. See [testsequencer.nim](tests/integration/testsequencer.nim) for a full message that transfers tokens.
+See [testsequencer.nim](tests/integration/testsequencer.nim) for a full example that transfers tokens.
 
 ## Limits
 
@@ -91,4 +75,11 @@ nimble test
 
 # Transfers with a local LEZ sequencer, needs podman-compose
 nimble testIntegration
+```
+
+## Format
+
+```bash
+# Needs nph 0.7.0, the version that the CI checks
+nimble format
 ```
