@@ -11,7 +11,9 @@ import pkg/stew/byteutils
 
 import ./transaction
 
-export chronos, results, transaction
+export chronos, results
+export AccountId, PdaSeed, PublicAccountSecret, publicAccountId, publicPdaId
+export Actor, Authority, PdaEvidence
 
 # The maximum time of one call to the sequencer, the same as in the LEZ wallet.
 const CallTimeout = 60.seconds
@@ -21,14 +23,14 @@ type
     url: string
     session: HttpSessionRef
 
-  FeeState* = object
+  FeeState = object
     ## The 2 prices of LEZ, which can change at each block.
 
     # The price of one unit of gas.
-    baseFeeExecution*: uint64
+    baseFeeExecution: uint64
 
     # The price of one byte of the transaction.
-    baseFeeStorage*: uint64
+    baseFeeStorage: uint64
 
   TransactionReceipt* = object
     ## The result of a transaction that is in a block.
@@ -86,7 +88,7 @@ proc call(
   except CatchableError as error:
     err(error)
 
-proc getZoneId*(
+proc getZoneId(
     self: SequencerClientRef
 ): Future[Result[ZoneId, ref CatchableError]] {.async: (raises: [CancelledError]).} =
   ## Returns the id of the zone, used to sign the transactions.
@@ -100,7 +102,7 @@ proc getZoneId*(
   except ValueError as error:
     err(error)
 
-proc getFeeState*(
+proc getFeeState(
     self: SequencerClientRef
 ): Future[Result[FeeState, ref CatchableError]] {.async: (raises: [CancelledError]).} =
   ## Returns the current prices.
@@ -117,7 +119,7 @@ proc getFeeState*(
   except ValueError as error:
     err(error)
 
-proc getAccountNonce*(
+proc getAccountNonce(
     self: SequencerClientRef, accountId: AccountId
 ): Future[Result[uint64, ref CatchableError]] {.async: (raises: [CancelledError]).} =
   ## Returns the nonce to use in the next transaction of the account.
@@ -132,11 +134,10 @@ proc getAccountNonce*(
   except ValueError as error:
     err(error)
 
-proc sendTransaction*(
+proc sendTransaction(
     self: SequencerClientRef, transaction: seq[byte]
 ): Future[Result[string, ref CatchableError]] {.async: (raises: [CancelledError]).} =
   ## Sends a signed transaction and returns its hash.
-  ## Call `getTransactionReceipt` to get its result.
   let
     params = %*[Base64Pad.encode(transaction)]
     hash = (await self.call("sendTransaction", params)).valueOr:
@@ -146,6 +147,50 @@ proc sendTransaction*(
     ok(hash.to(string))
   except ValueError as error:
     err(error)
+
+proc sendPublicTransaction*(
+    self: SequencerClientRef,
+    secret: PublicAccountSecret,
+    actors: seq[(Actor, Authority)],
+    to: Actor,
+    messageData: seq[byte],
+    gasLimit: uint64,
+    pdaEvidence: PdaEvidence,
+): Future[Result[string, ref CatchableError]] {.async: (raises: [CancelledError]).} =
+  ## Signs a transaction with `secret`, sends it and returns its hash.
+  ## The account of `secret` pays for the transaction.
+  ## The actor of `to` must be in `actors`. If not, LEZ drops the transaction.
+  ## If the transaction fails, LEZ can charge all of `gasLimit`, even the gas not used.
+  ## Call `getTransactionReceipt` to get its result.
+  let
+    signer = publicAccountId(secret)
+    zone = (await self.getZoneId()).valueOr:
+      return err(error)
+    feeState = (await self.getFeeState()).valueOr:
+      return err(error)
+    nonce = (await self.getAccountNonce(signer)).valueOr:
+      return err(error)
+
+  var message = Message(
+    actors: actors,
+    to: to,
+    messageData: messageData,
+    signer: signer,
+    nonce: nonce,
+    gasLimit: gasLimit,
+    pdaEvidence: pdaEvidence,
+  )
+
+  message.maxFee = maxFee(
+    feeState.baseFeeExecution,
+    feeState.baseFeeStorage,
+    gasLimit,
+    transactionSize(message),
+  )
+
+  let transaction = signTransaction(message, secret, zone)
+
+  await self.sendTransaction(transaction)
 
 proc getTransactionReceipt*(
     self: SequencerClientRef, hash: string
