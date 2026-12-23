@@ -3,7 +3,6 @@ author = "Logos Storage Team"
 description = "Minimal LEZ wallet: one public account, public transactions"
 license = "MIT"
 
-# No maximum version for the libraries: the application that imports this package sets it.
 requires "nim >= 2.2.14 & < 2.3.0"
 requires "chronos >= 4.0.0"
 requires "secp256k1 >= 0.7.0.8.0"
