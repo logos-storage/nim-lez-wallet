@@ -130,3 +130,46 @@ suite "LEZ sequencer":
       receipt = await client.waitForReceipt(hash)
 
     check receipt.success
+
+  asyncTest "getAccountData returns the data of a PDA":
+    await client.waitForSequencer()
+
+    let
+      pda = PdaEvidence(program: filled(2), seed: filled(1))
+      # Sends 100 tokens to the PDA.
+      hash = await client.transfer(pda)
+
+    discard await client.waitForReceipt(hash)
+
+    let
+      recipient = Actor(
+        accountId: publicPdaId(pda.program, pda.seed),
+        programAccountId: NativeTokenProgramId,
+      )
+      data = (await client.getAccountData(recipient)).tryGet()
+
+    # The data is the balance of the PDA.
+    check data == @(100.u128.toBytesLE)
+
+  asyncTest "getAccountData returns nothing for an account that doesn't exist":
+    await client.waitForSequencer()
+
+    let
+      missing = Actor(accountId: filled(9), programAccountId: NativeTokenProgramId)
+      data = (await client.getAccountData(missing)).tryGet()
+
+    check data.len == 0
+
+  asyncTest "getClockTime returns the time of the clock":
+    await client.waitForSequencer()
+
+    # The clock is updated at each block, so we send a transfer to have a new block.
+    let
+      timeBefore = (await client.getClockTime()).tryGet()
+      hash = await client.transfer()
+
+    discard await client.waitForReceipt(hash)
+
+    let timeAfter = (await client.getClockTime()).tryGet()
+
+    check timeAfter > timeBefore

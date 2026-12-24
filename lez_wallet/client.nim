@@ -8,6 +8,7 @@ import pkg/results
 import pkg/stew/base58
 import pkg/stew/base64
 import pkg/stew/byteutils
+import pkg/stew/endians2
 
 import ./transaction
 
@@ -17,6 +18,18 @@ export Actor, Authority, PdaEvidence
 
 # The maximum time of one call to the sequencer, the same as in the LEZ wallet.
 const CallTimeout = 60.seconds
+
+const
+  # The LEZ clock: lez/programs/clock/core/src/lib.rs clock_actor
+  # Example with the same 2 values:
+  # https://github.com/logos-blockchain/lez-programs/blob/9b6f33b2d6efc1350d9791bd7233ec4de4debc88/README.md?plain=1#L187
+  #
+  # The account of the clock, 4BdcjoXkq786TMWcBGGHqcxeLYMZmn17rL4eM9ZyRWNT in base58
+  ClockAccountId =
+    AccountId.fromHex("2f4c455a2f436c6f636b50726f6772616d4163636f756e742f30303030303030")
+  # The program of the clock, 7timEoFDdtDAjQdKWNB5GFAHBAtZy6j1hfu6UKvjoki2 in base58
+  ClockProgramId =
+    AccountId.fromHex("6665f6ce0a5369cce2cc5a6fd71fb08e4a4404d58420b1f82d690fd343f66147")
 
 type
   SequencerClientRef* = ref object
@@ -210,3 +223,48 @@ proc getTransactionReceipt*(
     ok(Opt.some(TransactionReceipt(success: receipt{"success"}.to(bool))))
   except ValueError as error:
     err(error)
+
+proc getAccountData*(
+    self: SequencerClientRef, actor: Actor
+): Future[Result[seq[byte], ref CatchableError]] {.async: (raises: [CancelledError]).} =
+  ## Returns the account data, or empty when the account doesn't exist or doesn't have
+  ## data.
+  let
+    programAccountId = Base58.encode(actor.programAccountId)
+    params =
+      %*[
+        {
+          "account_id": Base58.encode(actor.accountId),
+          "program_account_id": programAccountId,
+        }
+      ]
+    account = (await self.call("getAccountView", params)).valueOr:
+      return err(error)
+
+  # The account doesn't exist.
+  if account.kind == JNull:
+    return ok(newSeq[byte]())
+
+  try:
+    # Example: {"data": {"actor_states": {"<program id>": [15, 111, 0]}}}
+    let actorStates = account{"data", "actor_states"}
+    ok(actorStates{programAccountId}.to(seq[byte]))
+  except ValueError as error:
+    err(error)
+
+proc getClockTime*(
+    self: SequencerClientRef
+): Future[Result[uint64, ref CatchableError]] {.async: (raises: [CancelledError]).} =
+  ## Returns the time of the LEZ clock, in milliseconds since 1970 (Unix time).
+  let
+    clock = Actor(accountId: ClockAccountId, programAccountId: ClockProgramId)
+    data = (await self.getAccountData(clock)).valueOr:
+      return err(error)
+
+  if data.len != 16:
+    return err(
+      newException(CatchableError, "The clock has " & $data.len & " bytes, not 16")
+    )
+
+  # The block id on 8 bytes, then the time on 8 bytes.
+  ok(uint64.fromBytesLE(data[8 .. 15]))
