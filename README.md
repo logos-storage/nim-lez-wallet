@@ -10,6 +10,7 @@ Features:
 - It computes the id of an account from its secret.
 - It signs a public transaction.
 - It calls a LEZ sequencer to read the prices and the nonce of the account, to send the transaction and to read its result.
+- It reads the account data and the time of the LEZ clock.
 
 It doesn't create or store the secret of the account: the secret has to be provided by the application.
 
@@ -74,7 +75,7 @@ See [testsequencer.nim](tests/integration/testsequencer.nim) for a full example 
 # Unit tests
 nimble test
 
-# Transfers with a local LEZ sequencer, needs podman-compose
+# Integration tests with a local LEZ sequencer, needs podman-compose
 nimble testIntegration
 ```
 
