@@ -151,7 +151,7 @@ suite "LEZ sequencer":
     # The data is the balance of the PDA.
     check data == @(100.u128.toBytesLE)
 
-  asyncTest "getAccountData returns nothing for an account that doesn't exist":
+  asyncTest "getAccountData returns empty data for an account that doesn't exist":
     await client.waitForSequencer()
 
     let
@@ -163,7 +163,7 @@ suite "LEZ sequencer":
   asyncTest "getClockTime returns the time of the clock":
     await client.waitForSequencer()
 
-    # The clock is updated at each block, so we send a transfer to have a new block.
+    # The clock is updated at each block, so we wait for a transfer to be in a new block.
     let
       timeBefore = (await client.getClockTime()).tryGet()
       hash = await client.transfer()
@@ -172,4 +172,7 @@ suite "LEZ sequencer":
 
     let timeAfter = (await client.getClockTime()).tryGet()
 
-    check timeAfter > timeBefore
+    # The sequencer creates a block every 2 seconds. As a precaution, we check that the
+    # clock moved by more than 1 second, to be sure that we check after a new block is
+    # created.
+    check timeAfter > timeBefore + 1000

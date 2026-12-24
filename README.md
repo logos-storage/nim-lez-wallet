@@ -75,7 +75,7 @@ See [testsequencer.nim](tests/integration/testsequencer.nim) for a full example 
 # Unit tests
 nimble test
 
-# Transfers with a local LEZ sequencer, needs podman-compose
+# Integration tests with a local LEZ sequencer, needs podman-compose
 nimble testIntegration
 ```
 
