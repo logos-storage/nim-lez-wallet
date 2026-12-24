@@ -8,7 +8,7 @@ import ../../lez_wallet/client {.all.}
 
 const
   ComposeFile = currentSourcePath.parentDir / "compose.yml"
-  LogFile = currentSourcePath.parentDir / "logs" / "sequencer.log"
+  LogDir = currentSourcePath.parentDir / "logs"
   SequencerUrl = "http://127.0.0.1:13040"
 
   # The secret of the account that has tokens in sequencer_config.json.
@@ -93,8 +93,8 @@ suite "LEZ sequencer":
 
   teardown:
     waitFor client.close()
-    createDir(LogFile.parentDir)
-    compose("logs > " & quoteShell(LogFile) & " 2>&1")
+    createDir(LogDir)
+    compose("logs > " & quoteShell(LogDir / testName & ".log") & " 2>&1")
     compose("down -v")
 
   asyncTest "the sequencer accepts 2 transfers to a new PDA":
