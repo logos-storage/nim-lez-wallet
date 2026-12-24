@@ -4,7 +4,7 @@ import std/os
 import pkg/chronos/unittest2/asynctests
 import pkg/stint
 
-import ../../lez_wallet/client {.all.}
+import ../../lez_wallet/client
 
 const
   ComposeFile = currentSourcePath.parentDir / "compose.yml"
@@ -37,7 +37,7 @@ proc waitForSequencer(
 ) {.async: (raises: [CancelledError]).} =
   ## Waits until the sequencer answers.
   for _ in 1 .. 60:
-    if (await client.getZoneId()).isOk:
+    if (await client.getClockTime()).isOk:
       return
 
     await sleepAsync(1.seconds)
