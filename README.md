@@ -61,6 +61,16 @@ proc callProgram(
   await client.close()
 ```
 
+The client can also read an account and the LEZ clock:
+
+```nim
+# Get the account data
+let data = (await client.getAccountData(pdaActor)).tryGet()
+
+# Get the time of the LEZ clock, in milliseconds since 1970
+let time = (await client.getClockTime()).tryGet()
+```
+
 See [testsequencer.nim](tests/integration/testsequencer.nim) for a full example that transfers tokens.
 
 ## Limits
