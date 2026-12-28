@@ -38,15 +38,6 @@ type
     url: string
     session: HttpSessionRef
 
-  FeeState = object
-    ## The 2 prices of LEZ, which can change at each block.
-
-    # The price of one unit of gas.
-    baseFeeExecution: uint64
-
-    # The price of one byte of the transaction.
-    baseFeeStorage: uint64
-
   TransactionReceipt* = object
     ## The result of a transaction that is in a block.
     ## When success is false, the transaction did nothing, but its fee is still paid and
@@ -103,66 +94,6 @@ proc call(
   except CatchableError as error:
     err(error)
 
-proc getZoneId(
-    self: SequencerClientRef
-): Future[Result[ZoneId, ref CatchableError]] {.async: (raises: [CancelledError]).} =
-  ## Returns the id of the zone, used to sign the transactions.
-  let zone = (await self.call("getZoneId", newJArray())).valueOr:
-    return err(error)
-
-  try:
-    # LEZ sends the zone id as a hex text.
-    let hex = zone.to(string)
-    ok(ZoneId.fromHex(hex))
-  except ValueError as error:
-    err(error)
-
-proc getFeeState(
-    self: SequencerClientRef
-): Future[Result[FeeState, ref CatchableError]] {.async: (raises: [CancelledError]).} =
-  ## Returns the current prices.
-  let feeState = (await self.call("getFeeState", newJArray())).valueOr:
-    return err(error)
-
-  try:
-    ok(
-      FeeState(
-        baseFeeExecution: feeState{"base_fee_exec"}.to(uint64),
-        baseFeeStorage: feeState{"base_fee_stor"}.to(uint64),
-      )
-    )
-  except ValueError as error:
-    err(error)
-
-proc getAccountNonce(
-    self: SequencerClientRef, accountId: AccountId
-): Future[Result[uint64, ref CatchableError]] {.async: (raises: [CancelledError]).} =
-  ## Returns the nonce to use in the next transaction of the account.
-  let
-    # LEZ takes a list of accounts and returns a list of nonces.
-    params = %*[[Base58.encode(accountId)]]
-    nonces = (await self.call("getAccountsNonces", params)).valueOr:
-      return err(error)
-
-  try:
-    ok(nonces{0}.to(uint64))
-  except ValueError as error:
-    err(error)
-
-proc sendTransaction(
-    self: SequencerClientRef, transaction: seq[byte]
-): Future[Result[string, ref CatchableError]] {.async: (raises: [CancelledError]).} =
-  ## Sends a signed transaction and returns its hash.
-  let
-    params = %*[Base64Pad.encode(transaction)]
-    hash = (await self.call("sendTransaction", params)).valueOr:
-      return err(error)
-
-  try:
-    ok(hash.to(string))
-  except ValueError as error:
-    err(error)
-
 proc sendPublicTransaction*(
     self: SequencerClientRef,
     secret: PublicAccountSecret,
@@ -179,33 +110,48 @@ proc sendPublicTransaction*(
   ## Call `getTransactionReceipt` to get its result.
   let
     signer = publicAccountId(secret)
-    zone = (await self.getZoneId()).valueOr:
-      return err(error)
-    feeState = (await self.getFeeState()).valueOr:
-      return err(error)
-    nonce = (await self.getAccountNonce(signer)).valueOr:
+
+    zone = (await self.call("getZoneId", newJArray())).valueOr:
       return err(error)
 
-  var message = Message(
-    actors: actors,
-    to: to,
-    messageData: messageData,
-    signer: signer,
-    nonce: nonce,
-    gasLimit: gasLimit,
-    pdaEvidence: pdaEvidence,
-  )
+    feeState = (await self.call("getFeeState", newJArray())).valueOr:
+      return err(error)
 
-  message.maxFee = maxFee(
-    feeState.baseFeeExecution,
-    feeState.baseFeeStorage,
-    gasLimit,
-    transactionSize(message),
-  )
+    accounts = %*[Base58.encode(signer)]
 
-  let transaction = signTransaction(message, secret, zone)
+    # Get signer's nonce
+    nonces = (await self.call("getAccountsNonces", %*[accounts])).valueOr:
+      return err(error)
 
-  await self.sendTransaction(transaction)
+  try:
+    var message = Message(
+      actors: actors,
+      to: to,
+      messageData: messageData,
+      signer: signer,
+      nonce: nonces{0}.to(uint64),
+      gasLimit: gasLimit,
+      pdaEvidence: pdaEvidence,
+    )
+
+    message.maxFee = maxFee(
+      feeState{"base_fee_exec"}.to(uint64),
+      feeState{"base_fee_stor"}.to(uint64),
+      gasLimit,
+      transactionSize(message),
+    )
+
+    let
+      zoneId = ZoneId.fromHex(zone.to(string))
+      transaction = signTransaction(message, secret, zoneId)
+      params = %*[Base64Pad.encode(transaction)]
+
+      hash = (await self.call("sendTransaction", params)).valueOr:
+        return err(error)
+
+    ok(hash.to(string))
+  except ValueError as error:
+    err(error)
 
 proc getTransactionReceipt*(
     self: SequencerClientRef, hash: string
